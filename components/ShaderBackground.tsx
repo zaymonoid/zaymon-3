@@ -2,14 +2,14 @@ import { useAtomValue } from "jotai";
 import React, { useEffect, useRef } from "react";
 import { relaxModeAtom } from "../lib/relaxMode";
 import { styled } from "../Stitches";
+import { LabelKind, layoutLabels, type LabelRun } from "./topo/labels";
+import { createNamer, nameCharacters } from "./topo/names";
 import {
   createWorld,
   defaultTopoSettings,
   FieldWindow,
-  findSummits,
   labelCount,
   normAt,
-  type Summit,
   type TopoWorld,
 } from "./topo/terrain";
 
@@ -41,7 +41,7 @@ const cellShaderSource = `
   uniform vec2 uFieldSize;
   uniform vec2 uViewSample;   // world sample of the view's top-left dot
   // The field is a ring buffer: world sample (x, y) is at (x, y) mod uFieldSize
-  uniform sampler2D uLabels;  // summit labels: r,a = atlas slot, g = 1 where set
+  uniform sampler2D uLabels;  // labels: r,a = atlas slot, g = label kind (1-4) where set
   uniform vec2 uGrid;
   uniform float uRidge;
   uniform float uSea;
@@ -77,7 +77,10 @@ const cellShaderSource = `
 
       vec4 label = texture2D(uLabels, (cell + 0.5) / uGrid);
       if (label.g > 0.0) {
-          gl_FragColor = encode(floor(label.r * 255.0 + 0.5) + 256.0 * floor(label.a * 255.0 + 0.5), 4.0, 0.0);
+          // Label kinds 1-4 become cell kinds 4, 6, 7, 8 (5 is water)
+          float lk = floor(label.g * 255.0 + 0.5);
+          float kind = lk == 1.0 ? 4.0 : lk + 4.0;
+          gl_FragColor = encode(floor(label.r * 255.0 + 0.5) + 256.0 * floor(label.a * 255.0 + 0.5), kind, 0.0);
           return;
       }
 
@@ -251,6 +254,13 @@ const fragmentShaderSource = `
               ink = cream; alpha = 1.0;
           } else if (kind == 4.0) {
               ink = vec3(252, 243, 230) / vec3(255); alpha = 1.0;
+          } else if (kind == 6.0) {
+              // A name's meaning: quieter than the name
+              ink = vec3(225, 205, 175) / vec3(255); alpha = 0.6;
+          } else if (kind == 7.0) {
+              ink = cream; alpha = 0.95;
+          } else if (kind == 8.0) {
+              ink = cream; alpha = 0.55;
           }
 
           if (alpha > 0.0 && glyph > 0.0) {
@@ -302,7 +312,8 @@ const FONT_PX = 11;
 const LINE_HEIGHT = 1.22;
 const ATLAS_COLS = 32;
 const FONT_STACK = '"Iosevka SS05", Menlo, "DejaVu Sans Mono", monospace';
-const LABEL_CHARS = "▲0123456789";
+// Bold: elevations, names and group names; regular: the meanings beneath
+const LABEL_CHARS = ["▲", ...nameCharacters()];
 const WATER_GLYPHS = ["~", "≈", "·"];
 const LABEL_INTERVAL_MS = 500;
 
@@ -355,11 +366,13 @@ const seaAt = (t: number) =>
   0.18 + 0.07 * Math.sin((t * TAU) / 73 + 1) + 0.03 * Math.sin((t * TAU) / 29);
 
 // Atlas layout: 0-255 braille, 256-511 bold braille (index contours), then
-// bold label characters, then water glyphs.
+// label characters in bold and in regular, then water glyphs.
 type Atlas = {
   canvas: HTMLCanvasElement;
   rows: number;
-  slot: Map<string, number>;
+  bold: Map<string, number>;
+  regular: Map<string, number>;
+  water: number[];
 };
 
 function buildAtlas(cellW: number, cellH: number, fontPx: number): Atlas {
@@ -368,10 +381,12 @@ function buildAtlas(cellW: number, cellH: number, fontPx: number): Atlas {
     glyphs.push([String.fromCharCode(0x2800 + b), 400]);
   for (let b = 0; b < 256; b++)
     glyphs.push([String.fromCharCode(0x2800 + b), 700]);
-  for (const ch of LABEL_CHARS) glyphs.push([ch, 700]);
-  for (const ch of WATER_GLYPHS) glyphs.push([ch, 400]);
+  const bold = new Map<string, number>();
+  const regular = new Map<string, number>();
+  for (const ch of LABEL_CHARS) bold.set(ch, glyphs.push([ch, 700]) - 1);
+  for (const ch of LABEL_CHARS) regular.set(ch, glyphs.push([ch, 400]) - 1);
+  const water = WATER_GLYPHS.map((ch) => glyphs.push([ch, 400]) - 1);
 
-  const slot = new Map<string, number>();
   const rows = Math.ceil(glyphs.length / ATLAS_COLS);
   const canvas = document.createElement("canvas");
   canvas.width = ATLAS_COLS * cellW;
@@ -381,7 +396,6 @@ function buildAtlas(cellW: number, cellH: number, fontPx: number): Atlas {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   glyphs.forEach(([ch, weight], i) => {
-    if (i >= 512) slot.set(ch, i);
     const x = (i % ATLAS_COLS) * cellW;
     const y = Math.floor(i / ATLAS_COLS) * cellH;
     ctx.save();
@@ -392,31 +406,38 @@ function buildAtlas(cellW: number, cellH: number, fontPx: number): Atlas {
     ctx.fillText(ch, x + cellW / 2, y + cellH / 2);
     ctx.restore();
   });
-  return { canvas, rows, slot };
+  return { canvas, rows, bold, regular, water };
 }
 
-// Summits are in world cells; write the ones in view, relative to its top-left cell
+// Label runs are in world cells; write the ones in view, relative to its top-left cell
 function encodeLabels(
   cols: number,
   rows: number,
   vx: number,
   vy: number,
-  summits: Summit[],
+  runs: LabelRun[],
   atlas: Atlas,
 ) {
   const data = new Uint8Array(cols * rows * 4);
-  for (const s of summits) {
-    const y = s.y - vy;
+  for (const run of runs) {
+    const y = run.y - vy;
     if (y < 0 || y >= rows) continue;
-    for (let k = 0; k < s.text.length; k++) {
-      const x = s.x - vx + k;
-      if (x < 0 || x >= cols) continue;
+    const slots =
+      run.kind === LabelKind.Gloss || run.kind === LabelKind.GroupGloss
+        ? atlas.regular
+        : atlas.bold;
+    // A blank cell either side keeps contour dots off the first and last letters
+    const chars = [" ", ...Array.from(run.text), " "];
+    chars.forEach((ch, k) => {
+      const x = run.x - vx + k - 1;
+      if (x < 0 || x >= cols) return;
       const i = (y * cols + x) * 4;
-      const g = atlas.slot.get(s.text[k]) ?? 0; // spaces stay blank
+      if (ch === " " && data[i + 1]) return; // don't blank a neighbouring label
+      const g = slots.get(ch) ?? 0; // spaces stay blank, but hide the contours
       data[i] = g & 255;
-      data[i + 1] = 1;
+      data[i + 1] = run.kind;
       data[i + 3] = g >> 8;
-    }
+    });
   }
   return data;
 }
@@ -520,10 +541,11 @@ export const ShaderBackground: React.FC = () => {
       reducedMotion ? 0 : (performance.now() - startTime) / 1000;
 
     const world: TopoWorld = createWorld({ ...defaultTopoSettings(), seed });
+    const namer = createNamer(world.settings);
     let field: FieldWindow | null = null;
     let atlas: Atlas | null = null;
     let grid = { cols: 1, rows: 1, cellW: 1, cellH: 1 }; // view grid, device px
-    let summits: Summit[] = [];
+    let labels: LabelRun[] = [];
     let lastSummits = -Infinity;
     let labelsAt = { x: NaN, y: NaN }; // view cell the label texture was built for
 
@@ -690,13 +712,14 @@ export const ShaderBackground: React.FC = () => {
     const findWorldSummits = (t: number) => {
       if (!field) return;
       const area = (field.cols * field.rows) / (grid.cols * grid.rows);
-      summits = findSummits(
+      labels = layoutLabels(
         field,
+        namer,
         ridgeAt(t),
         seaAt(t),
         Math.round(labelCount(grid.cols) * area),
         grid.cols,
-      ).map((s) => ({ ...s, x: s.x + field!.ox, y: s.y + field!.oy }));
+      );
       labelsAt = { x: NaN, y: NaN };
     };
 
@@ -713,7 +736,7 @@ export const ShaderBackground: React.FC = () => {
         0,
         gl.RGBA,
         gl.UNSIGNED_BYTE,
-        encodeLabels(grid.cols, grid.rows, vx, vy, summits, atlas),
+        encodeLabels(grid.cols, grid.rows, vx, vy, labels, atlas),
       );
       labelsAt = { x: vx, y: vy };
     };
@@ -855,9 +878,7 @@ export const ShaderBackground: React.FC = () => {
       gl.uniform2f(du("uGrid"), cols, rows);
       gl.uniform2f(du("uCell"), cellW, cellH);
       gl.uniform2f(du("uAtlasGrid"), ATLAS_COLS, atlas.rows);
-      const [tilde, approx, dot] = WATER_GLYPHS.map(
-        (c) => atlas!.slot.get(c) ?? 0,
-      );
+      const [tilde, approx, dot] = atlas.water;
       gl.uniform3f(du("uWaterGlyphs"), tilde, approx, dot);
 
       lastSummits = -Infinity;

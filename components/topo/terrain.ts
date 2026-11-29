@@ -55,7 +55,7 @@ function rng(s: number) {
 }
 
 // Integer hash -> 0..1, for per-tile peaks
-function hash3(x: number, y: number, z: number) {
+export function hash3(x: number, y: number, z: number) {
   let h =
     Math.imul(x, 374761393) +
     Math.imul(y, 668265263) +
@@ -95,6 +95,8 @@ export type TopoWorld = {
   settings: TopoSettings;
   /** Writes [smooth, ridged] for a sample point, in braille-dot units (2 per cell across, 4 down). */
   sample: (wx: number, wy: number, out: Float32Array, i: number) => void;
+  /** The tile of the peak nearest a world cell, if the cell is on its slopes */
+  peakNear: (cx: number, cy: number) => { i: number; j: number } | null;
   lo: number; // packing range
   hi: number;
   norm: { min: number; max: number }[]; // normalisation of the blend, per ridge step
@@ -128,6 +130,30 @@ export function createWorld(S: TopoSettings): TopoWorld {
       }
     }
     return h;
+  };
+
+  const peakNear = (cx: number, cy: number) => {
+    const px = cx;
+    const py = cy * 2;
+    const tx = Math.floor(px / T);
+    const ty = Math.floor(py / T);
+    let best: { i: number; j: number } | null = null;
+    let bestD = Infinity;
+    for (let j = ty - 1; j <= ty + 1; j++) {
+      for (let i = tx - 1; i <= tx + 1; i++) {
+        if (hash3(i, j, S.seed) >= S.peakChance) continue;
+        const dx = px - (i + 0.15 + 0.7 * hash3(i, j, S.seed + 1)) * T;
+        const dy = py - (j + 0.15 + 0.7 * hash3(i, j, S.seed + 2)) * T;
+        const pw = S.peakW * (0.7 + 0.6 * hash3(i, j, S.seed + 4));
+        // Within ~1.5 sigma: the summit is this peak's, not just noise nearby
+        const d = (dx * dx + dy * dy) / (pw * pw);
+        if (d < 2.25 && d < bestD) {
+          bestD = d;
+          best = { i, j };
+        }
+      }
+    }
+    return best;
   };
 
   const sample = (wx: number, wy: number, out: Float32Array, i: number) => {
@@ -188,7 +214,7 @@ export function createWorld(S: TopoSettings): TopoWorld {
   }
   // Unsampled extremes can exceed the sample's range; leave headroom for packing.
   const pad = (hi - lo) * 0.25;
-  return { settings: S, sample, lo: lo - pad, hi: hi + pad, norm };
+  return { settings: S, sample, peakNear, lo: lo - pad, hi: hi + pad, norm };
 }
 
 export function normAt(world: TopoWorld, ridge: number) {
@@ -328,18 +354,19 @@ export class FieldWindow {
   }
 }
 
-export type Summit = { x: number; y: number; text: string };
+export type Summit = { x: number; y: number; h: number; elevation: number };
 
-/** Highest local maxima in the window, labelled with their elevation, without overlapping. */
+/**
+ * Local maxima high enough to label, in window cells, highest first. Each is
+ * the highest point within a box that scales with the view's width.
+ */
 export function findSummits(
   field: FieldWindow,
   ridge: number,
   sea: number,
-  count: number,
   spacingCols = field.cols,
 ): Summit[] {
   const S = field.world.settings;
-  if (!count) return [];
   const { cols: W, rows: H, data } = field;
   const { min, max } = normAt(field.world, ridge);
   const span = max - min || 1;
@@ -348,11 +375,10 @@ export function findSummits(
     const h = data[i] + (data[i + 1] - data[i]) * ridge;
     return (h - min) / span;
   };
-  const elev = (h: number) => Math.round(((h - sea) / (1 - sea)) * S.maxE);
 
   const rx = Math.max(4, Math.round(spacingCols / 14));
   const ry = Math.max(2, Math.round(rx / 2));
-  const cand: { x: number; y: number; h: number }[] = [];
+  const out: Summit[] = [];
   for (let y = 1; y < H; y++) {
     for (let x = 1; x < W; x++) {
       const h = G(x, y);
@@ -378,26 +404,14 @@ export function findSummits(
           }
         }
       }
-      if (ok) cand.push({ x, y, h });
+      if (ok)
+        out.push({
+          x,
+          y,
+          h,
+          elevation: Math.round(((h - sea) / (1 - sea)) * S.maxE),
+        });
     }
   }
-  cand.sort((p, q) => q.h - p.h);
-
-  const used = new Set<number>();
-  const out: Summit[] = [];
-  for (const p of cand) {
-    if (out.length >= count) break;
-    const text = "▲" + elev(p.h).toLocaleString("en").replace(/,/g, " ");
-    const sx = Math.min(p.x, W - text.length);
-    const yy = Math.min(p.y, H - 1);
-    if (sx < 0) continue;
-    let clash = false;
-    for (let i = -1; i <= text.length; i++)
-      for (let d = -1; d <= 1; d++)
-        if (used.has((yy + d) * 1000 + sx + i)) clash = true;
-    if (clash) continue;
-    for (let i = 0; i < text.length; i++) used.add(yy * 1000 + sx + i);
-    out.push({ x: sx, y: yy, text });
-  }
-  return out;
+  return out.sort((p, q) => q.h - p.h);
 }
