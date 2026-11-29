@@ -417,7 +417,7 @@ const Home: NextPage = () => {
   return (
     <>
       <Head>
-        <title>Zaymon.dev</title>
+        <title>zaymonoid</title>
         <meta
           name="description"
           content="Zaymon Antonio is an Australian software engineer based in Vancouver, Canada, passionate about building software that enhances human connection and relationships. Explore LetterDesk.app, his digital space for deep connection through letter writing. Discover his projects and expertise in React, TypeScript, and Next.js on his website. Stay updated on his work and interests."
@@ -430,15 +430,15 @@ const Home: NextPage = () => {
           content="software engineer, LetterDesk.app, human connection, relationships, React, TypeScript, Next.js, javascript"
         />
         <meta name="robots" content="index, follow" />
-        <meta property="og:title" content="Zaymon.dev" />
+        <meta property="og:title" content="zaymonoid" />
         <meta
           property="og:description"
           content="Zaymon Antonio is an Australian software engineer based in Vancouver, Canada, passionate about building software that enhances human connection and relationships. Explore LetterDesk.app, a digital space for deep connection through letter writing."
         />
         <meta property="og:url" content="https://zaymon.dev" />
         <meta property="og:type" content="website" />
-        <meta property="og:site_name" content="Zaymon.dev" />
-        <meta property="twitter:title" content="Zaymon.dev" />
+        <meta property="og:site_name" content="zaymonoid" />
+        <meta property="twitter:title" content="zaymonoid" />
         <meta
           property="twitter:description"
           content="Zaymon Antonio is an Australian software engineer based in Vancouver, Canada, passionate about building software that enhances human connection and relationships. Explore LetterDesk.app, a digital space for deep connection through letter writing."
