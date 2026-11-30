@@ -101,6 +101,23 @@ const SK_LAKE: Word[] = [
   ["saras", "lake"],
   ["hrada", "mere"],
   ["kuṇḍa", "pool"],
+  ["puṣkara", "lotus pool"],
+  ["tīrtha", "sacred ford"],
+];
+// Lakes are where the sacred lives: nectar, the mind, nymphs, serpent kings.
+// Glosses starting "of" follow their noun: "lake of the mind".
+const SK_LAKE_MOD: Word[] = [
+  ["mānasa", "of the mind"],
+  ["amṛta", "of nectar"],
+  ["ānanda", "of bliss"],
+  ["mokṣa", "of liberation"],
+  ["svapna", "of dreams"],
+  ["dhyāna", "of meditation"],
+  ["śānti", "of peace"],
+  ["brahma", "of Brahmā"],
+  ["apsarā", "of the nymphs"],
+  ["nāgarāja", "of the serpent king"],
+  ["soma", "of soma"],
 ];
 
 type MythicSet = {
@@ -268,6 +285,12 @@ type Tongue = {
   nouns: Word[];
   /** Words for a lake, used in place of `nouns` */
   lakes: Word[];
+  /** Spiritual modifiers, only for lakes */
+  lakeMods: Word[];
+  /** Joins an "of" modifier to its noun (Kami-no-ike) */
+  ofJoin?: string;
+  /** Modifiers up to this long compound with the lake word (Namtso, Latso) */
+  joinShort?: number;
   /** "great", as a prefix or (if `after`) a suffix */
   great: Word;
   after?: boolean;
@@ -312,6 +335,17 @@ const OTHERS: Record<string, Tongue> = {
       ["tse", "peak"],
     ],
     lakes: [["tso", "lake"]],
+    // la-tso: a soul lake, where a person's or a people's spirit dwells
+    lakeMods: [
+      ["la", "soul"],
+      ["nam", "heavenly"],
+      ["yu", "turquoise"],
+      ["lhamo", "of the goddess"],
+      ["khandro", "of the sky-dancers"],
+      ["sangwa", "secret"],
+      ["drolma", "of Tārā"],
+    ],
+    joinShort: 3,
     great: ["chen", "great"],
     after: true,
     group: (n) => {
@@ -348,6 +382,14 @@ const OTHERS: Record<string, Tongue> = {
       ["punta", "point"],
     ],
     lakes: [["qucha", "lake"]],
+    // Amaru, the serpent of the waters (Mama Qucha herself is a legend)
+    lakeMods: [
+      ["willka", "sacred"],
+      ["amaru", "of the serpent"],
+      ["ñusta", "of the princess"],
+      ["pacha", "of the world"],
+      ["ch'aska", "of the morning star"],
+    ],
     great: ["hatun", "great"],
     group: (n) => {
       const num = [
@@ -385,6 +427,16 @@ const OTHERS: Record<string, Tongue> = {
       ["ike", "pond"],
       ["numa", "marsh"],
     ],
+    lakeMods: [
+      ["kagami", "mirror"],
+      ["kami", "of the gods"],
+      ["ryū", "of the dragon"],
+      ["yume", "of dreams"],
+      ["kitsune", "of the fox spirit"],
+      ["tennyo", "of the celestial maiden"],
+      ["hotaru", "of fireflies"],
+    ],
+    ofJoin: "-no-",
     great: ["ō", "great"],
     join: true,
     group: (n) => {
@@ -424,6 +476,16 @@ const OTHERS: Record<string, Tongue> = {
       ["tjern", "tarn"],
       ["sjø", "lake"],
     ],
+    // The nøkk sings from still water; elves dance on its mists
+    lakeMods: [
+      ["nøkke", "of the nix"],
+      ["alve", "of the elves"],
+      ["helge", "holy"],
+      ["speil", "mirror"],
+      ["draum", "of dreams"],
+      ["norne", "of the Norns"],
+      ["troll", "troll"],
+    ],
     great: ["høg", "high"],
     join: true,
     group: (n, u) => {
@@ -462,6 +524,15 @@ const OTHERS: Record<string, Tongue> = {
     lakes: [
       ["loch", "loch"],
       ["lochan", "lochan"],
+    ],
+    // The each-uisge, the water-horse, waits in the deepest lochs
+    lakeMods: [
+      ["na Sìthe", "of the fairies"],
+      ["an Eich-uisge", "of the water-horse"],
+      ["na Caillich", "of the Cailleach"],
+      ["nam Bòcan", "of the ghosts"],
+      ["na h-Oidhche", "of the night"],
+      ["nan Ròn", "of the seals"],
     ],
     great: ["Mòr", "great"],
     after: true,
@@ -523,6 +594,43 @@ export type Namer = {
 
 export type NamedLake = { name: string; gloss: string; tongue: string };
 
+// Legendary lakes, rarely found: the holy lakes of each tongue's lore
+const LEGENDS: Record<string, Word[]> = {
+  sanskrit: [
+    ["Mānasarovara", "lake of the mind, holiest of lakes"],
+    ["Rākṣasatāla", "lake of the demons"],
+    ["Bindusarovara", "lake of the drop of Gaṅgā"],
+    ["Amṛtasaras", "pool of the nectar of immortality"],
+    ["Kṣīrasāgara", "the ocean of milk, where Viṣṇu sleeps"],
+    ["Pampāsaras", "lake of Pampā, where Rāma grieved"],
+  ],
+  tibetan: [
+    ["Lhamo Latso", "oracle lake of the goddess"],
+    ["Mapham Yumtso", "the unconquerable turquoise lake"],
+    ["Yamdrok Tso", "turquoise lake of the high pastures"],
+  ],
+  quechua: [
+    ["Titiqaqa", "rock of the puma, where the sun was born"],
+    ["Mama Qucha", "mother of all waters"],
+  ],
+  japanese: [
+    ["Ama-no-manai", "the well of heaven"],
+    ["Ryūjin-no-ike", "pond of the dragon king"],
+  ],
+  norse: [
+    ["Urðarbrunnr", "the well of fate, under the world tree"],
+    ["Mímisbrunnr", "Mímir's well of wisdom"],
+    ["Hvergelmir", "the roaring spring"],
+  ],
+  gaelic: [
+    ["Tìr fo Thuinn", "the land beneath the waves"],
+    ["Tobar na h-Òige", "the well of youth"],
+  ],
+};
+/** Share of lakes that are legendary */
+const LEGEND_SHARE = 0.035;
+/** Share of lakes named with a spiritual modifier rather than a plain one */
+const SPIRITUAL_SHARE = 0.45;
 /** Share of regions whose tongue is Sanskrit */
 const SANSKRIT_SHARE = 0.35;
 /** Tongue regions are about this many tiles across */
@@ -585,8 +693,9 @@ export function createNamer(S: TopoSettings): Namer {
     h: (k: number) => number,
     tall: boolean,
     nouns = t.nouns,
+    mods = t.mods,
   ): Word => {
-    const m = pick(t.mods, h(0));
+    const m = pick(mods, h(0));
     const n = pick(nouns, h(1));
     let w = t.nounFirst
       ? `${cap(n[0])} ${m[0]}`
@@ -605,6 +714,21 @@ export function createNamer(S: TopoSettings): Namer {
       g = `${t.great[1]} ${g}`;
     }
     return [w, g];
+  };
+
+  const nameLake = (
+    t: Tongue,
+    h: (k: number) => number,
+    spiritual: boolean,
+  ): Word => {
+    const m = pick(spiritual ? t.lakeMods : t.mods, h(0));
+    const n = pick(t.lakes, h(1));
+    const of = m[1].startsWith("of ");
+    const g = of ? `${n[1]} ${m[1]}` : `${m[1]} ${n[1]}`;
+    if (of && t.ofJoin) return [cap(m[0]) + t.ofJoin + n[0], g];
+    if (t.joinShort && Array.from(m[0]).length <= t.joinShort)
+      return [cap(m[0] + n[0]), g];
+    return [nameOther(t, () => 0, false, [n], [m])[0], g];
   };
 
   const peaks = new Map<string, NamedPeak | null>();
@@ -754,16 +878,20 @@ export function createNamer(S: TopoSettings): Namer {
     const T = S.peakTile;
     const tongue = tongueAt(Math.floor(x / T), Math.floor((y * 2) / T));
     const h = (k: number) => hash3(x, y, seed + 90 + k);
+    const spiritual = h(2) < SPIRITUAL_SHARE;
     let name: string;
     let gloss: string;
-    if (tongue === "sanskrit") {
-      const m = pick(SK_MOD, h(0));
+    if (h(3) < LEGEND_SHARE) {
+      // Rehashed: neighbouring z values of hash3 are correlated
+      const u = hash3(Math.floor(h(4) * 1e9), x ^ y, 97);
+      [name, gloss] = pick(LEGENDS[tongue], u);
+    } else if (tongue === "sanskrit") {
+      const m = pick(spiritual ? SK_LAKE_MOD : SK_MOD, h(0));
       const n = pick(SK_LAKE, h(1));
       name = cap(sandhi(m[0], n[0]));
-      gloss = `${m[1]} ${n[1]}`;
+      gloss = m[1].startsWith("of ") ? `${n[1]} ${m[1]}` : `${m[1]} ${n[1]}`;
     } else {
-      const t = OTHERS[tongue];
-      [name, gloss] = nameOther(t, h, false, t.lakes);
+      [name, gloss] = nameLake(OTHERS[tongue], h, spiritual);
     }
     const named = { name, gloss, tongue };
     lakes.set(key, named);
@@ -786,12 +914,14 @@ export function nameCharacters() {
     ...SK_COUNT,
     ...SK_DUO,
     ...SK_LAKE,
+    ...SK_LAKE_MOD,
+    ...Object.values(LEGENDS).flat(),
   ])
     words.push(...w);
   for (const sets of Object.values(SK_SETS))
     for (const s of sets) words.push(s.name, s.gloss, ...s.members);
   for (const t of Object.values(OTHERS)) {
-    for (const w of [...t.mods, ...t.nouns, ...t.lakes, t.great])
+    for (const w of [...t.mods, ...t.nouns, ...t.lakes, ...t.lakeMods, t.great])
       words.push(...w);
     for (let n = 2; n <= MAX_GROUP; n++)
       for (const u of [0, 1]) words.push(...t.group(n, u));
