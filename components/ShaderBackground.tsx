@@ -575,14 +575,14 @@ export const ShaderBackground: React.FC = () => {
       const relaxNow = relaxRef.current;
       if (relaxNow && !wasRelax) {
         Object.assign(nav, { x: view.x, y: view.y, vx: 0, vy: 0 });
-        document.body.style.cursor = "grab";
-        document.body.style.touchAction = "none";
+        document.documentElement.style.cursor = "grab";
+        document.documentElement.style.touchAction = "none";
       } else if (!relaxNow && wasRelax) {
         returning = true;
         keys.clear();
         drag = null;
-        document.body.style.cursor = "";
-        document.body.style.touchAction = "";
+        document.documentElement.style.cursor = "";
+        document.documentElement.style.touchAction = "";
       }
       wasRelax = relaxNow;
 
@@ -631,7 +631,8 @@ export const ShaderBackground: React.FC = () => {
       if (!relaxRef.current || isInteractive(e.target)) return;
       drag = { x: e.clientX, y: e.clientY, t: performance.now() };
       nav.vx = nav.vy = 0;
-      document.body.style.cursor = "grabbing";
+      // No "grabbing" cursor: in WebKit, changing the cursor on press or
+      // release stalls rendering for ~350 ms, so the open hand stays throughout
       e.preventDefault();
     };
     const onPointerMove = (e: PointerEvent) => {
@@ -652,7 +653,6 @@ export const ShaderBackground: React.FC = () => {
       // A pause before letting go means no fling
       if (performance.now() - drag.t > 80) nav.vx = nav.vy = 0;
       drag = null;
-      if (relaxRef.current) document.body.style.cursor = "grab";
     };
     const onWheel = (e: WheelEvent) => {
       if (!relaxRef.current) return;
@@ -966,8 +966,8 @@ export const ShaderBackground: React.FC = () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
-      document.body.style.cursor = "";
-      document.body.style.touchAction = "";
+      document.documentElement.style.cursor = "";
+      document.documentElement.style.touchAction = "";
       clearTimeout(resizeTimer);
       cancelAnimationFrame(raf);
       for (const tex of [fieldTex, labelTex, cellTex, atlasTex])
