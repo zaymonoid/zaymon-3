@@ -7,6 +7,9 @@
 // few screens. Sanskrit joins its words with sandhi (nīla + adri = Nīlādri);
 // the others compound or juxtapose words in their own order.
 //
+// Lakes are named the same way, from the point a LakeTracker identifies them
+// by, in the tongue of the peak tile that point lies in.
+//
 // Peaks closer together than LINK tiles form a group (the connected component),
 // named for its size: Trikūṭa ("three summits"), De Tre Søstre... Rarely, a
 // Sanskrit group is a mythic set whose members take its names, like the five
@@ -92,6 +95,13 @@ const SK_NOUN: Record<Shape, Word[]> = {
     ["parvata", "mountain"],
   ],
 };
+
+const SK_LAKE: Word[] = [
+  ["sarovara", "lake"],
+  ["saras", "lake"],
+  ["hrada", "mere"],
+  ["kuṇḍa", "pool"],
+];
 
 type MythicSet = {
   name: string;
@@ -256,6 +266,8 @@ const MYTHIC_SHARE = 0.25;
 type Tongue = {
   mods: Word[];
   nouns: Word[];
+  /** Words for a lake, used in place of `nouns` */
+  lakes: Word[];
   /** "great", as a prefix or (if `after`) a suffix */
   great: Word;
   after?: boolean;
@@ -299,6 +311,7 @@ const OTHERS: Record<string, Tongue> = {
       ["kangri", "snow peak"],
       ["tse", "peak"],
     ],
+    lakes: [["tso", "lake"]],
     great: ["chen", "great"],
     after: true,
     group: (n) => {
@@ -334,6 +347,7 @@ const OTHERS: Record<string, Tongue> = {
       ["qaqa", "crag"],
       ["punta", "point"],
     ],
+    lakes: [["qucha", "lake"]],
     great: ["hatun", "great"],
     group: (n) => {
       const num = [
@@ -365,6 +379,11 @@ const OTHERS: Record<string, Tongue> = {
       ["yama", "mountain"],
       ["dake", "peak"],
       ["mine", "ridge"],
+    ],
+    lakes: [
+      ["ko", "lake"],
+      ["ike", "pond"],
+      ["numa", "marsh"],
     ],
     great: ["ō", "great"],
     join: true,
@@ -400,6 +419,11 @@ const OTHERS: Record<string, Tongue> = {
       ["horn", "horn"],
       ["egg", "ridge"],
     ],
+    lakes: [
+      ["vatn", "lake"],
+      ["tjern", "tarn"],
+      ["sjø", "lake"],
+    ],
     great: ["høg", "high"],
     join: true,
     group: (n, u) => {
@@ -434,6 +458,10 @@ const OTHERS: Record<string, Tongue> = {
       ["beinn", "mountain"],
       ["stob", "point"],
       ["càrn", "cairn"],
+    ],
+    lakes: [
+      ["loch", "loch"],
+      ["lochan", "lochan"],
     ],
     great: ["Mòr", "great"],
     after: true,
@@ -489,7 +517,11 @@ export type Namer = {
   peak: (i: number, j: number) => NamedPeak | null;
   /** The group a peak belongs to, or null if it stands alone */
   group: (p: NamedPeak) => PeakGroup | null;
+  /** The name of the lake identified by world corner (x, y) */
+  lake: (x: number, y: number) => NamedLake;
 };
+
+export type NamedLake = { name: string; gloss: string; tongue: string };
 
 /** Share of regions whose tongue is Sanskrit */
 const SANSKRIT_SHARE = 0.35;
@@ -552,9 +584,10 @@ export function createNamer(S: TopoSettings): Namer {
     t: Tongue,
     h: (k: number) => number,
     tall: boolean,
+    nouns = t.nouns,
   ): Word => {
     const m = pick(t.mods, h(0));
-    const n = pick(t.nouns, h(1));
+    const n = pick(nouns, h(1));
     let w = t.nounFirst
       ? `${cap(n[0])} ${m[0]}`
       : t.join
@@ -711,7 +744,33 @@ export function createNamer(S: TopoSettings): Namer {
     return g;
   };
 
-  return { peak, group };
+  const lakes = new Map<string, NamedLake>();
+  const lake = (x: number, y: number) => {
+    const key = `${x},${y}`;
+    const hit = lakes.get(key);
+    if (hit) return hit;
+    if (lakes.size > CACHE_LIMIT) lakes.clear();
+    // The tongue of the peak tile the point lies in (peak space is (x, y * 2))
+    const T = S.peakTile;
+    const tongue = tongueAt(Math.floor(x / T), Math.floor((y * 2) / T));
+    const h = (k: number) => hash3(x, y, seed + 90 + k);
+    let name: string;
+    let gloss: string;
+    if (tongue === "sanskrit") {
+      const m = pick(SK_MOD, h(0));
+      const n = pick(SK_LAKE, h(1));
+      name = cap(sandhi(m[0], n[0]));
+      gloss = `${m[1]} ${n[1]}`;
+    } else {
+      const t = OTHERS[tongue];
+      [name, gloss] = nameOther(t, h, false, t.lakes);
+    }
+    const named = { name, gloss, tongue };
+    lakes.set(key, named);
+    return named;
+  };
+
+  return { peak, group, lake };
 }
 
 /** Every character a label can use, for the glyph atlas. */
@@ -726,12 +785,14 @@ export function nameCharacters() {
     ...Object.values(SK_NOUN).flat(),
     ...SK_COUNT,
     ...SK_DUO,
+    ...SK_LAKE,
   ])
     words.push(...w);
   for (const sets of Object.values(SK_SETS))
     for (const s of sets) words.push(s.name, s.gloss, ...s.members);
   for (const t of Object.values(OTHERS)) {
-    for (const w of [...t.mods, ...t.nouns, t.great]) words.push(...w);
+    for (const w of [...t.mods, ...t.nouns, ...t.lakes, t.great])
+      words.push(...w);
     for (let n = 2; n <= MAX_GROUP; n++)
       for (const u of [0, 1]) words.push(...t.group(n, u));
   }

@@ -1,9 +1,11 @@
-// Map labels: summit elevations, peak names with their meaning beneath, and
-// group names set in letter-spaced capitals across the peaks they name.
+// Map labels: summit elevations, peak names with their meaning beneath, group
+// names set in letter-spaced capitals across the peaks they name, and lake
+// names set in the water.
 //
-//   ▲3 200 Nīlādri          T R I K Ū Ṭ A
-//          blue rock        three summits
+//   ▲3 200 Nīlādri          T R I K Ū Ṭ A        ~~~Nīlasarovara~~~
+//          blue rock        three summits        ~~~~blue lake~~~~~
 
+import type { Lake, LakeTracker } from "./lakes";
 import type { Namer, PeakGroup } from "./names";
 import { findSummits, type FieldWindow } from "./terrain";
 
@@ -13,6 +15,8 @@ export const LabelKind = {
   Gloss: 2, // a name's meaning
   Group: 3, // a group's name
   GroupGloss: 4,
+  Lake: 5, // a lake's name
+  LakeGloss: 6,
 } as const;
 export type LabelKind = (typeof LabelKind)[keyof typeof LabelKind];
 
@@ -35,8 +39,9 @@ const width = (s: string) => Array.from(s).length;
 
 /**
  * Labels for the field window: the `count` highest summits, plus any other
- * summits of groups already labelled so a group shows all its peaks, and a
- * name for each group. Nothing overlaps (with a cell of space around).
+ * summits of groups already labelled so a group shows all its peaks, a name
+ * for each lake with room for one, and a name for each group. Nothing
+ * overlaps (with a cell of space around).
  */
 export function layoutLabels(
   field: FieldWindow,
@@ -45,6 +50,7 @@ export function layoutLabels(
   sea: number,
   count: number,
   spacingCols = field.cols,
+  lakes?: { found: Lake[]; tracker: LakeTracker },
 ): LabelRun[] {
   if (!count) return [];
   const { cols: W, rows: H, ox, oy, world } = field;
@@ -109,6 +115,26 @@ export function layoutLabels(
       groups.set(group, at);
     }
   }
+
+  // Lake names where the tracker found room in the water; the meaning beneath
+  // only if that row is water too
+  if (lakes)
+    for (const L of lakes.found) {
+      if (!L.label) continue;
+      const { name, gloss } = namer.lake(L.ax, L.ay);
+      const nw = width(name);
+      const gw = width(gloss);
+      const gx = L.label.x + Math.round((nw - gw) / 2);
+      const block: Block = [{ dx: 0, dy: 0, text: name, kind: LabelKind.Lake }];
+      if (lakes.tracker.waterRun(L.key, gx, L.label.y + 1, gw, 0))
+        block.push({
+          dx: gx - L.label.x,
+          dy: 1,
+          text: gloss,
+          kind: LabelKind.LakeGloss,
+        });
+      place(L.label.x - ox, L.label.y - oy, block);
+    }
 
   // Group names: centred on the labelled members
   // (only once two or more of its peaks are labelled: one alone reads as its name)

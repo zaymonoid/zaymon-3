@@ -3,6 +3,7 @@ import React, { useEffect, useRef } from "react";
 import { relaxModeAtom } from "../lib/relaxMode";
 import { styled } from "../Stitches";
 import { LabelKind, layoutLabels, type LabelRun } from "./topo/labels";
+import { CornerWindow, LakeTracker } from "./topo/lakes";
 import { createNamer, nameCharacters } from "./topo/names";
 import {
   createWorld,
@@ -41,7 +42,7 @@ const cellShaderSource = `
   uniform vec2 uFieldSize;
   uniform vec2 uViewSample;   // world sample of the view's top-left dot
   // The field is a ring buffer: world sample (x, y) is at (x, y) mod uFieldSize
-  uniform sampler2D uLabels;  // labels: r,a = atlas slot, g = label kind (1-4) where set
+  uniform sampler2D uLabels;  // labels: r,a = atlas slot, g = label kind (1-6) where set
   uniform vec2 uGrid;
   uniform float uRidge;
   uniform float uSea;
@@ -77,7 +78,7 @@ const cellShaderSource = `
 
       vec4 label = texture2D(uLabels, (cell + 0.5) / uGrid);
       if (label.g > 0.0) {
-          // Label kinds 1-4 become cell kinds 4, 6, 7, 8 (5 is water)
+          // Label kinds 1-6 become cell kinds 4, 6-10 (5 is water)
           float lk = floor(label.g * 255.0 + 0.5);
           float kind = lk == 1.0 ? 4.0 : lk + 4.0;
           gl_FragColor = encode(floor(label.r * 255.0 + 0.5) + 256.0 * floor(label.a * 255.0 + 0.5), kind, 0.0);
@@ -261,6 +262,11 @@ const fragmentShaderSource = `
               ink = cream; alpha = 0.95;
           } else if (kind == 8.0) {
               ink = cream; alpha = 0.55;
+          } else if (kind == 9.0) {
+              // Lake names, in the water's own palette
+              ink = glint; alpha = 0.95;
+          } else if (kind == 10.0) {
+              ink = shore; alpha = 0.8;
           }
 
           if (alpha > 0.0 && glyph > 0.0) {
@@ -423,7 +429,9 @@ function encodeLabels(
     const y = run.y - vy;
     if (y < 0 || y >= rows) continue;
     const slots =
-      run.kind === LabelKind.Gloss || run.kind === LabelKind.GroupGloss
+      run.kind === LabelKind.Gloss ||
+      run.kind === LabelKind.GroupGloss ||
+      run.kind === LabelKind.LakeGloss
         ? atlas.regular
         : atlas.bold;
     // A blank cell either side keeps contour dots off the first and last letters
@@ -543,6 +551,10 @@ export const ShaderBackground: React.FC = () => {
     const world: TopoWorld = createWorld({ ...defaultTopoSettings(), seed });
     const namer = createNamer(world.settings);
     let field: FieldWindow | null = null;
+    // Lakes are found in a wider window of corner samples, a screen each side
+    // of the view, so most lakes in view are seen whole
+    let corners: CornerWindow | null = null;
+    const lakeTracker = new LakeTracker();
     let atlas: Atlas | null = null;
     let grid = { cols: 1, rows: 1, cellW: 1, cellH: 1 }; // view grid, device px
     let labels: LabelRun[] = [];
@@ -710,15 +722,32 @@ export const ShaderBackground: React.FC = () => {
     };
 
     const findWorldSummits = (t: number) => {
-      if (!field) return;
+      if (!field || !corners) return;
       const area = (field.cols * field.rows) / (grid.cols * grid.rows);
+      const ridge = ridgeAt(t);
+      const sea = seaAt(t);
+      // The field window is the view plus its margin
+      const vx = field.ox + FIELD_MARGIN;
+      const vy = field.oy + FIELD_MARGIN;
+      corners.moveTo(vx - grid.cols, vy - grid.rows);
+      const found = lakeTracker.findLakes(
+        corners,
+        field.ox,
+        field.oy,
+        field.cols,
+        field.rows,
+        ridge,
+        sea,
+        { nameWidth: (x, y) => Array.from(namer.lake(x, y).name).length },
+      );
       labels = layoutLabels(
         field,
         namer,
-        ridgeAt(t),
-        seaAt(t),
+        ridge,
+        sea,
         Math.round(labelCount(grid.cols) * area),
         grid.cols,
+        { found, tracker: lakeTracker },
       );
       labelsAt = { x: NaN, y: NaN };
     };
@@ -831,6 +860,14 @@ export const ShaderBackground: React.FC = () => {
         vx - m,
         vy - m,
       );
+      corners = new CornerWindow(
+        world,
+        cols * 3,
+        rows * 3,
+        vx - cols,
+        vy - rows,
+      );
+      lakeTracker.reset();
       atlas = buildAtlas(cellW, cellH, fontPx);
 
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
