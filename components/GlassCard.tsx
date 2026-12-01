@@ -21,10 +21,8 @@ const CardRoot = styled("fieldset", {
     bottom: 0,
     backgroundColor: "rgb(100, 100, 255)",
     backdropFilter: "blur(10px)",
-    mixBlendMode: "difference",
     pointerEvents: "none",
     zIndex: 0,
-    opacity: 0.9,
   },
 
   "&::after": {
