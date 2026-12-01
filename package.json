@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "prettier": "prettier --write ."
+    "prettier": "prettier --write .",
+    "test": "vitest run"
   },
   "dependencies": {
     "@ch-ui/colors": "^1.2.1",
@@ -31,6 +32,7 @@
     "eslint": "9.39.2",
     "eslint-config-next": "16.0.10",
     "prettier": "^3.7.4",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "vitest": "^5.1.2"
   }
 }

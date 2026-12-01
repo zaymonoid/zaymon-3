@@ -2,7 +2,6 @@ import type { NextPage } from "next";
 import Head from "next/head";
 import NextLink from "next/link";
 import { styled } from "../Stitches";
-import { BackgroundNoise } from "../components/BackgroundNoise";
 import Padding from "../components/Padding";
 import { Page } from "../components/Page";
 import ProjectEntry from "../components/ProjectEntry";
@@ -14,13 +13,20 @@ import { Heading, Link, Text } from "../components/Typography";
 import dynamic from "next/dynamic";
 import { SketchContainer } from "../components/SketchContainer";
 import { Fade } from "../components/Fade";
-import { ComponentType, useState, useEffect } from "react";
+import { ComponentType, useEffect } from "react";
 import MiniProjectEntry from "../components/MiniProjectEntry";
 import { GlassCard } from "../components/GlassCard";
-import { useAtom } from "jotai";
+import { useAtom, useAtomValue } from "jotai";
 import { currentPaletteAtom, type PaletteName } from "../lib/paletteState";
 import { LegendButton } from "../components/LegendButton";
 import { availableThemes } from "../lib/themes";
+import { exploreModeAtom, mapAvailableAtom } from "../lib/exploreMode";
+import {
+  isMapClick,
+  isPageUi,
+  UI_AREAS,
+  type PointerAt,
+} from "../components/topo/mapClick";
 
 const randomSketches = ["circles"];
 
@@ -60,6 +66,27 @@ export const Panel = styled("div", {
         borderWidth: 2,
         borderStyle: "solid",
       },
+    },
+  },
+});
+
+// The map's cursor and touch handling live on <main>, which covers the
+// viewport, rather than on <html>: in WebKit, changing cursor or touch-action
+// on <html>, <body> or #__next stalls rendering for ~350 ms, on <main> not.
+const Main = styled("main", {
+  minHeight: "100vh",
+  variants: {
+    map: {
+      none: {},
+      // Clicking the map explores it. Controls keep their own cursors, and
+      // cards and the button row the usual ones (text, arrow).
+      clickable: {
+        cursor: "pointer",
+        [`& :is(${UI_AREAS})`]: { cursor: "auto" },
+      },
+      // The page holds still and the map takes the pointer: an open hand,
+      // and no browser panning on touch
+      exploring: { cursor: "grab", touchAction: "none" },
     },
   },
 });
@@ -368,7 +395,8 @@ const Favicons = () => (
 
 const Home: NextPage = () => {
   const [currentPalette, setCurrentPalette] = useAtom(currentPaletteAtom);
-  const [isVibingOut, setIsVibingOut] = useState(false);
+  const [isExploring, setIsExploring] = useAtom(exploreModeAtom);
+  const mapAvailable = useAtomValue(mapAvailableAtom);
 
   // Derive palette names from availableThemes
   const palettes: PaletteName[] = availableThemes.map(
@@ -382,41 +410,74 @@ const Home: NextPage = () => {
     setCurrentPalette(palettes[nextIndex]);
   };
 
-  const vibeOut = () => {
-    setIsVibingOut(true);
+  const startExploring = () => {
+    setIsExploring(true);
   };
 
-  const stopVibing = () => {
-    setIsVibingOut(false);
+  const returnToPage = () => {
+    setIsExploring(false);
   };
 
   useEffect(() => {
-    if (isVibingOut) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-    }
-
+    if (!isExploring) return;
+    document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = "";
     };
-  }, [isVibingOut]);
+  }, [isExploring]);
+
+  // A click on the map (anywhere off the UI) explores it, like "explore".
+  // Not a drag, nor making or dismissing a text selection (see isMapClick).
+  useEffect(() => {
+    if (isExploring || !mapAvailable) return;
+    let down: PointerAt | null = null;
+    const at = (e: PointerEvent): PointerAt => ({
+      pointerId: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      selection: !!window.getSelection()?.toString(),
+    });
+    const onDown = (e: PointerEvent) => {
+      const plain =
+        e.isPrimary &&
+        e.button === 0 &&
+        !(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey);
+      down = plain && !isPageUi(e.target) ? at(e) : null;
+    };
+    const onUp = (e: PointerEvent) => {
+      if (down && !isPageUi(e.target) && isMapClick(down, at(e))) {
+        setIsExploring(true);
+      }
+      down = null;
+    };
+    const onCancel = () => {
+      down = null;
+    };
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+    };
+  }, [isExploring, mapAvailable, setIsExploring]);
 
   useEffect(() => {
     const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && isVibingOut) {
-        stopVibing();
+      if (e.key === "Escape" && isExploring) {
+        returnToPage();
       }
     };
 
     window.addEventListener("keydown", handleEscape);
     return () => window.removeEventListener("keydown", handleEscape);
-  }, [isVibingOut]);
+  }, [isExploring]);
 
   return (
     <>
       <Head>
-        <title>Zaymon.dev</title>
+        <title>zaymonoid</title>
         <meta
           name="description"
           content="Zaymon Antonio is an Australian software engineer based in Vancouver, Canada, passionate about building software that enhances human connection and relationships. Explore LetterDesk.app, his digital space for deep connection through letter writing. Discover his projects and expertise in React, TypeScript, and Next.js on his website. Stay updated on his work and interests."
@@ -429,15 +490,15 @@ const Home: NextPage = () => {
           content="software engineer, LetterDesk.app, human connection, relationships, React, TypeScript, Next.js, javascript"
         />
         <meta name="robots" content="index, follow" />
-        <meta property="og:title" content="Zaymon.dev" />
+        <meta property="og:title" content="zaymonoid" />
         <meta
           property="og:description"
           content="Zaymon Antonio is an Australian software engineer based in Vancouver, Canada, passionate about building software that enhances human connection and relationships. Explore LetterDesk.app, a digital space for deep connection through letter writing."
         />
         <meta property="og:url" content="https://zaymon.dev" />
         <meta property="og:type" content="website" />
-        <meta property="og:site_name" content="Zaymon.dev" />
-        <meta property="twitter:title" content="Zaymon.dev" />
+        <meta property="og:site_name" content="zaymonoid" />
+        <meta property="twitter:title" content="zaymonoid" />
         <meta
           property="twitter:description"
           content="Zaymon Antonio is an Australian software engineer based in Vancouver, Canada, passionate about building software that enhances human connection and relationships. Explore LetterDesk.app, a digital space for deep connection through letter writing."
@@ -448,16 +509,17 @@ const Home: NextPage = () => {
         <Favicons />
       </Head>
       <div>
-        <BackgroundNoise />
 
-        {isVibingOut && (
-          <LegendButton onClick={stopVibing} fixed position="bottomLeft">
-            Unrelax (Esc)
+        {isExploring && (
+          <LegendButton onClick={returnToPage} fixed position="bottomLeft">
+            Return (Esc)
           </LegendButton>
         )}
 
-        <main>
-          <UIContainer visible={!isVibingOut}>
+        <Main
+          map={isExploring ? "exploring" : mapAvailable ? "clickable" : "none"}
+        >
+          <UIContainer visible={!isExploring}>
             <Fade duration="medium">
               <Padding
                 size="md"
@@ -505,18 +567,23 @@ const Home: NextPage = () => {
                     direction="row"
                     spacing="md"
                     css={{ flexWrap: "wrap" }}
+                    data-page-ui
                   >
                     <LegendButton onClick={cycleTheme}>
                       cycle theme
                     </LegendButton>
                     <LegendButton href="/colors">color playground</LegendButton>
-                    <LegendButton onClick={vibeOut}>relax</LegendButton>
+                    {mapAvailable && (
+                      <LegendButton onClick={startExploring}>
+                        explore
+                      </LegendButton>
+                    )}
                   </Stack>
                 </Page>
               </Padding>
             </Fade>
           </UIContainer>
-        </main>
+        </Main>
       </div>
     </>
   );
