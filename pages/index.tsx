@@ -2,7 +2,6 @@ import type { NextPage } from "next";
 import Head from "next/head";
 import NextLink from "next/link";
 import { styled } from "../Stitches";
-import { BackgroundNoise } from "../components/BackgroundNoise";
 import Padding from "../components/Padding";
 import { Page } from "../components/Page";
 import ProjectEntry from "../components/ProjectEntry";
@@ -510,7 +509,6 @@ const Home: NextPage = () => {
         <Favicons />
       </Head>
       <div>
-        <BackgroundNoise />
 
         {isExploring && (
           <LegendButton onClick={returnToPage} fixed position="bottomLeft">
