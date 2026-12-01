@@ -7,7 +7,7 @@
 // few screens. Sanskrit joins its words with sandhi (nīla + adri = Nīlādri);
 // the others compound or juxtapose words in their own order.
 //
-// Lakes are named the same way, from the point a LakeTracker identifies them
+// Lakes are named the same way, from the point findLakes identifies them
 // by, in the tongue of the peak tile that point lies in.
 //
 // Peaks closer together than LINK tiles form a group (the connected component),
@@ -16,14 +16,30 @@
 // Pāṇḍava brothers, tallest first, or the guardians of the four directions,
 // by compass bearing.
 
-import { hash3, type TopoSettings } from "./terrain";
+import {
+  cap,
+  LEGENDS,
+  OTHER_KEYS,
+  OTHERS,
+  SK_COUNT,
+  SK_DUO,
+  SK_LAKE,
+  SK_LAKE_MOD,
+  SK_MOD,
+  SK_NOUN,
+  SK_SETS,
+  type Shape,
+  type Tongue,
+  type TongueName,
+  type Word,
+} from "./lexicon";
+import { hash3, tilePeak, type TopoSettings } from "./terrain";
 
-type Word = [form: string, gloss: string];
+export type { TongueName } from "./lexicon";
 
 const pick = <T>(a: readonly T[], u: number) => a[Math.floor(u * a.length)];
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-// --- Sanskrit -------------------------------------------------------------------
+// --- Sandhi ----------------------------------------------------------------------
 
 const A = "aā";
 const I = "iī";
@@ -50,517 +66,10 @@ export function sandhi(a: string, b: string) {
   return a + b;
 }
 
-const SK_MOD: Word[] = [
-  ["śveta", "white"],
-  ["nīla", "blue"],
-  ["hima", "snow"],
-  ["candra", "moon"],
-  ["sūrya", "sun"],
-  ["agni", "fire"],
-  ["megha", "cloud"],
-  ["vāyu", "wind"],
-  ["ratna", "jewel"],
-  ["svarṇa", "golden"],
-  ["indra", "Indra's"],
-  ["deva", "gods'"],
-  ["tārā", "star"],
-  ["kāla", "dark"],
-  ["aruṇa", "dawn-red"],
-  ["nāga", "serpent"],
-  ["garuḍa", "eagle"],
-  ["siṃha", "lion"],
-  ["padma", "lotus"],
-  ["vajra", "thunderbolt"],
-  ["ākāśa", "sky"],
-  ["ananta", "endless"],
-  ["rudra", "storm"],
-  ["ṛṣi", "sage's"],
-];
-const SK_NOUN: Record<Shape, Word[]> = {
-  plain: [
-    ["giri", "mountain"],
-    ["śikhara", "crest"],
-    ["adri", "rock"],
-    ["śaila", "crag"],
-    ["ālaya", "abode"],
-    ["parvata", "mountain"],
-  ],
-  narrow: [
-    ["śṛṅga", "horn"],
-    ["sūci", "needle"],
-  ],
-  broad: [
-    ["kūṭa", "summit"],
-    ["acala", "immovable one"],
-    ["parvata", "mountain"],
-  ],
-};
-
-const SK_LAKE: Word[] = [
-  ["sarovara", "lake"],
-  ["saras", "lake"],
-  ["hrada", "mere"],
-  ["kuṇḍa", "pool"],
-  ["puṣkara", "lotus pool"],
-  ["tīrtha", "sacred ford"],
-];
-// Lakes are where the sacred lives: nectar, the mind, nymphs, serpent kings.
-// Glosses starting "of" follow their noun: "lake of the mind".
-const SK_LAKE_MOD: Word[] = [
-  ["mānasa", "of the mind"],
-  ["amṛta", "of nectar"],
-  ["ānanda", "of bliss"],
-  ["mokṣa", "of liberation"],
-  ["svapna", "of dreams"],
-  ["dhyāna", "of meditation"],
-  ["śānti", "of peace"],
-  ["brahma", "of Brahmā"],
-  ["apsarā", "of the nymphs"],
-  ["nāgarāja", "of the serpent king"],
-  ["soma", "of soma"],
-];
-
-type MythicSet = {
-  name: string;
-  gloss: string;
-  members: string[];
-  /** Who gets which member name: tallest first (default), lowest first, or by bearing E, S, W, N */
-  order?: "asc" | "compass";
-};
-
-const SK_SETS: Record<number, MythicSet[]> = {
-  2: [
-    {
-      name: "Naranārāyaṇa",
-      gloss: "the twin sages",
-      members: ["Nara", "Nārāyaṇa"],
-    },
-    {
-      name: "Aśvinau",
-      gloss: "the Aśvin twins",
-      members: ["Nāsatya", "Dasra"],
-    },
-    {
-      name: "Mitrāvaruṇa",
-      gloss: "Mitra and Varuṇa",
-      members: ["Mitra", "Varuṇa"],
-    },
-    {
-      name: "Dyāvāpṛthivī",
-      gloss: "heaven and earth",
-      members: ["Dyaus", "Pṛthivī"],
-    },
-  ],
-  3: [
-    {
-      name: "Trimūrti",
-      gloss: "the three forms",
-      members: ["Śiva", "Viṣṇu", "Brahmā"],
-    },
-    {
-      name: "Triveṇī",
-      gloss: "the three braided rivers",
-      members: ["Gaṅgā", "Yamunā", "Sarasvatī"],
-    },
-    {
-      name: "Tridevī",
-      gloss: "the three goddesses",
-      members: ["Pārvatī", "Lakṣmī", "Sarasvatī"],
-    },
-    {
-      name: "Trilokī",
-      gloss: "the three worlds",
-      members: ["Bhūḥ", "Bhuvaḥ", "Svaḥ"],
-      order: "asc",
-    },
-    {
-      name: "Triguṇa",
-      gloss: "the three qualities",
-      members: ["Sattva", "Rajas", "Tamas"],
-    },
-  ],
-  4: [
-    {
-      name: "Caturdikpāla",
-      gloss: "guardians of the four quarters",
-      members: ["Indra", "Yama", "Varuṇa", "Kubera"],
-      order: "compass",
-    },
-    {
-      name: "Caturveda",
-      gloss: "the four Vedas",
-      members: ["Ṛg", "Yajur", "Sāma", "Atharva"],
-    },
-  ],
-  5: [
-    {
-      name: "Pañcapāṇḍava",
-      gloss: "the five Pāṇḍava brothers",
-      members: ["Bhīma", "Arjuna", "Yudhiṣṭhira", "Nakula", "Sahadeva"],
-    },
-  ],
-  6: [
-    {
-      name: "Ṣaḍṛtu",
-      gloss: "the six seasons",
-      members: ["Vasanta", "Grīṣma", "Varṣā", "Śarad", "Hemanta", "Śiśira"],
-    },
-  ],
-  7: [
-    {
-      name: "Saptarṣi",
-      gloss: "the seven sages",
-      members: [
-        "Vasiṣṭha",
-        "Marīci",
-        "Atri",
-        "Aṅgiras",
-        "Pulastya",
-        "Pulaha",
-        "Kratu",
-      ],
-    },
-  ],
-  8: [
-    {
-      name: "Aṣṭavasu",
-      gloss: "the eight Vasus",
-      members: [
-        "Agni",
-        "Pṛthvī",
-        "Vāyu",
-        "Antarikṣa",
-        "Āditya",
-        "Dyaus",
-        "Candra",
-        "Nakṣatra",
-      ],
-    },
-  ],
-  9: [
-    {
-      name: "Navagraha",
-      gloss: "the nine planets",
-      members: [
-        "Sūrya",
-        "Candra",
-        "Maṅgala",
-        "Budha",
-        "Bṛhaspati",
-        "Śukra",
-        "Śani",
-        "Rāhu",
-        "Ketu",
-      ],
-    },
-  ],
-};
-
-// Plain group names, by size
-const SK_COUNT: Word[] = [
-  ["", ""],
-  ["", ""],
-  ["Yamala", "the twins"],
-  ["Trikūṭa", "three summits"],
-  ["Caturśṛṅga", "four horns"],
-  ["Pañcacūlī", "five crests"],
-  ["Ṣaṭkūṭa", "six summits"],
-  ["Saptaśṛṅga", "seven horns"],
-  ["Aṣṭakūṭa", "eight summits"],
-  ["Navaśikhara", "nine crests"],
-];
-// A pair where one peak towers over the other
-const SK_DUO: Word[] = [
-  ["Pitāputra", "father and son"],
-  ["Mātāputrī", "mother and daughter"],
-  ["Guruśiṣya", "teacher and student"],
-];
 /** Share of Sanskrit groups that are mythic sets rather than plain counts */
 const MYTHIC_SHARE = 0.25;
 
-// --- The other tongues ----------------------------------------------------------------
-
-type Tongue = {
-  mods: Word[];
-  nouns: Word[];
-  /** Words for a lake, used in place of `nouns` */
-  lakes: Word[];
-  /** Spiritual modifiers, only for lakes */
-  lakeMods: Word[];
-  /** Joins an "of" modifier to its noun (Kami-no-ike) */
-  ofJoin?: string;
-  /** Modifiers up to this long compound with the lake word (Namtso, Latso) */
-  joinShort?: number;
-  /** "great", as a prefix or (if `after`) a suffix */
-  great: Word;
-  after?: boolean;
-  /** compound into one word (Kumoyama) rather than two (Yuraq Rasu) */
-  join?: boolean;
-  /** noun before its modifier (Sgùrr Dearg) */
-  nounFirst?: boolean;
-  /** group name for n peaks; u picks between variants */
-  group: (n: number, u: number) => Word;
-};
-
-const siblings = (u: number, sisters: string, brothers: string) =>
-  u < 0.5 ? ([sisters, "sisters"] as const) : ([brothers, "brothers"] as const);
-const NUM_EN = [
-  "",
-  "",
-  "two",
-  "three",
-  "four",
-  "five",
-  "six",
-  "seven",
-  "eight",
-  "nine",
-];
-
-const OTHERS: Record<string, Tongue> = {
-  tibetan: {
-    mods: [
-      ["karpo", "white"],
-      ["nagpo", "black"],
-      ["serpo", "golden"],
-      ["chomo", "goddess"],
-      ["lha", "god"],
-      ["nyima", "sun"],
-      ["dawa", "moon"],
-      ["gang", "snow"],
-    ],
-    nouns: [
-      ["ri", "mountain"],
-      ["kangri", "snow peak"],
-      ["tse", "peak"],
-    ],
-    lakes: [["tso", "lake"]],
-    // la-tso: a soul lake, where a person's or a people's spirit dwells
-    lakeMods: [
-      ["la", "soul"],
-      ["nam", "heavenly"],
-      ["yu", "turquoise"],
-      ["lhamo", "of the goddess"],
-      ["khandro", "of the sky-dancers"],
-      ["sangwa", "secret"],
-      ["drolma", "of Tārā"],
-    ],
-    joinShort: 3,
-    great: ["chen", "great"],
-    after: true,
-    group: (n) => {
-      if (n === 3) return ["Rigsum Gönpo", "the three protectors"];
-      const num = [
-        "",
-        "",
-        "nyi",
-        "sum",
-        "zhi",
-        "nga",
-        "druk",
-        "dün",
-        "gyé",
-        "gu",
-      ];
-      return ["Ri " + cap(num[n]), NUM_EN[n] + " mountains"];
-    },
-  },
-  quechua: {
-    mods: [
-      ["yuraq", "white"],
-      ["yana", "black"],
-      ["puka", "red"],
-      ["inti", "sun"],
-      ["killa", "moon"],
-      ["kuntur", "condor"],
-      ["waman", "falcon"],
-    ],
-    nouns: [
-      ["urqu", "mountain"],
-      ["rasu", "snow peak"],
-      ["qaqa", "crag"],
-      ["punta", "point"],
-    ],
-    lakes: [["qucha", "lake"]],
-    // Amaru, the serpent of the waters (Mama Qucha herself is a legend)
-    lakeMods: [
-      ["willka", "sacred"],
-      ["amaru", "of the serpent"],
-      ["ñusta", "of the princess"],
-      ["pacha", "of the world"],
-      ["ch'aska", "of the morning star"],
-    ],
-    great: ["hatun", "great"],
-    group: (n) => {
-      const num = [
-        "",
-        "",
-        "iskay",
-        "kimsa",
-        "tawa",
-        "pichqa",
-        "suqta",
-        "qanchis",
-        "pusaq",
-        "isqun",
-      ];
-      return [cap(num[n]) + " Ñaña", NUM_EN[n] + " sisters"];
-    },
-  },
-  japanese: {
-    mods: [
-      ["shiro", "white"],
-      ["kuro", "black"],
-      ["aka", "red"],
-      ["kumo", "cloud"],
-      ["tsuki", "moon"],
-      ["hoshi", "star"],
-      ["kaze", "wind"],
-    ],
-    nouns: [
-      ["yama", "mountain"],
-      ["dake", "peak"],
-      ["mine", "ridge"],
-    ],
-    lakes: [
-      ["ko", "lake"],
-      ["ike", "pond"],
-      ["numa", "marsh"],
-    ],
-    lakeMods: [
-      ["kagami", "mirror"],
-      ["kami", "of the gods"],
-      ["ryū", "of the dragon"],
-      ["yume", "of dreams"],
-      ["kitsune", "of the fox spirit"],
-      ["tennyo", "of the celestial maiden"],
-      ["hotaru", "of fireflies"],
-    ],
-    ofJoin: "-no-",
-    great: ["ō", "great"],
-    join: true,
-    group: (n) => {
-      const num = [
-        "",
-        "",
-        "ni",
-        "san",
-        "yon",
-        "go",
-        "roku",
-        "nana",
-        "hachi",
-        "kyū",
-      ];
-      return [cap(num[n]) + "shimai", NUM_EN[n] + " sisters"];
-    },
-  },
-  norse: {
-    mods: [
-      ["kvit", "white"],
-      ["svart", "black"],
-      ["rød", "red"],
-      ["is", "ice"],
-      ["ulv", "wolf"],
-      ["ravn", "raven"],
-      ["storm", "storm"],
-    ],
-    nouns: [
-      ["tind", "peak"],
-      ["fjell", "mountain"],
-      ["horn", "horn"],
-      ["egg", "ridge"],
-    ],
-    lakes: [
-      ["vatn", "lake"],
-      ["tjern", "tarn"],
-      ["sjø", "lake"],
-    ],
-    // The nøkk sings from still water; elves dance on its mists
-    lakeMods: [
-      ["nøkke", "of the nix"],
-      ["alve", "of the elves"],
-      ["helge", "holy"],
-      ["speil", "mirror"],
-      ["draum", "of dreams"],
-      ["norne", "of the Norns"],
-      ["troll", "troll"],
-    ],
-    great: ["høg", "high"],
-    join: true,
-    group: (n, u) => {
-      if (n === 2) return ["Tvillingene", "the twins"];
-      const num = [
-        "",
-        "",
-        "to",
-        "tre",
-        "fire",
-        "fem",
-        "seks",
-        "syv",
-        "åtte",
-        "ni",
-      ];
-      const [no, en] = siblings(u, "Søstre", "Brødre");
-      return [`De ${cap(num[n])} ${no}`, `the ${NUM_EN[n]} ${en}`];
-    },
-  },
-  gaelic: {
-    mods: [
-      ["Dearg", "red"],
-      ["Bàn", "white"],
-      ["Dubh", "black"],
-      ["Liath", "grey"],
-      ["nan Iolaire", "of the eagles"],
-      ["na Gaoithe", "of the wind"],
-    ],
-    nouns: [
-      ["sgùrr", "peak"],
-      ["beinn", "mountain"],
-      ["stob", "point"],
-      ["càrn", "cairn"],
-    ],
-    lakes: [
-      ["loch", "loch"],
-      ["lochan", "lochan"],
-    ],
-    // The each-uisge, the water-horse, waits in the deepest lochs
-    lakeMods: [
-      ["na Sìthe", "of the fairies"],
-      ["an Eich-uisge", "of the water-horse"],
-      ["na Caillich", "of the Cailleach"],
-      ["nam Bòcan", "of the ghosts"],
-      ["na h-Oidhche", "of the night"],
-      ["nan Ròn", "of the seals"],
-    ],
-    great: ["Mòr", "great"],
-    after: true,
-    nounFirst: true,
-    group: (n, u) => {
-      if (n === 2) return ["Na Càraidean", "the twins"];
-      const num = [
-        "",
-        "",
-        "dà",
-        "trì",
-        "ceithir",
-        "còig",
-        "sia",
-        "seachd",
-        "ochd",
-        "naoi",
-      ];
-      const [gd, en] = siblings(u, "Peathraichean", "Bràithrean");
-      return [`Na ${cap(num[n])} ${gd}`, `the ${NUM_EN[n]} ${en}`];
-    },
-  },
-};
-const OTHER_KEYS = Object.keys(OTHERS);
-
 // --- Peaks and groups -------------------------------------------------------------
-
-type Shape = "plain" | "narrow" | "broad";
 
 export type NamedPeak = {
   i: number; // tile
@@ -571,13 +80,15 @@ export type NamedPeak = {
   height: number; // 0.6..1, relative
   name: string;
   gloss: string;
-  tongue: string;
+  tongue: TongueName;
 };
 
 export type PeakGroup = {
+  /** Stable identity: the key of its anchor peak, the same from any member */
+  key: string;
   name: string;
   gloss: string;
-  tongue: string;
+  tongue: TongueName;
   members: NamedPeak[];
   /** Member names from a mythic set, by peak key */
   roles: Map<string, string>;
@@ -592,41 +103,8 @@ export type Namer = {
   lake: (x: number, y: number) => NamedLake;
 };
 
-export type NamedLake = { name: string; gloss: string; tongue: string };
+export type NamedLake = { name: string; gloss: string; tongue: TongueName };
 
-// Legendary lakes, rarely found: the holy lakes of each tongue's lore
-const LEGENDS: Record<string, Word[]> = {
-  sanskrit: [
-    ["Mānasarovara", "lake of the mind, holiest of lakes"],
-    ["Rākṣasatāla", "lake of the demons"],
-    ["Bindusarovara", "lake of the drop of Gaṅgā"],
-    ["Amṛtasaras", "pool of the nectar of immortality"],
-    ["Kṣīrasāgara", "the ocean of milk, where Viṣṇu sleeps"],
-    ["Pampāsaras", "lake of Pampā, where Rāma grieved"],
-  ],
-  tibetan: [
-    ["Lhamo Latso", "oracle lake of the goddess"],
-    ["Mapham Yumtso", "the unconquerable turquoise lake"],
-    ["Yamdrok Tso", "turquoise lake of the high pastures"],
-  ],
-  quechua: [
-    ["Titiqaqa", "rock of the puma, where the sun was born"],
-    ["Mama Qucha", "mother of all waters"],
-  ],
-  japanese: [
-    ["Ama-no-manai", "the well of heaven"],
-    ["Ryūjin-no-ike", "pond of the dragon king"],
-  ],
-  norse: [
-    ["Urðarbrunnr", "the well of fate, under the world tree"],
-    ["Mímisbrunnr", "Mímir's well of wisdom"],
-    ["Hvergelmir", "the roaring spring"],
-  ],
-  gaelic: [
-    ["Tìr fo Thuinn", "the land beneath the waves"],
-    ["Tobar na h-Òige", "the well of youth"],
-  ],
-};
 /** Share of lakes that are legendary */
 const LEGEND_SHARE = 0.035;
 /** Share of lakes named with a spiritual modifier rather than a plain one */
@@ -645,7 +123,7 @@ const CACHE_LIMIT = 20000;
 export function createNamer(S: TopoSettings): Namer {
   const seed = S.seed;
 
-  const tongueAt = (i: number, j: number) => {
+  const tongueAt = (i: number, j: number): TongueName => {
     const ci = Math.floor(i / REGION);
     const cj = Math.floor(j / REGION);
     let best = Infinity;
@@ -738,14 +216,12 @@ export function createNamer(S: TopoSettings): Namer {
     if (hit !== undefined) return hit;
     if (peaks.size > CACHE_LIMIT) peaks.clear();
     let p: NamedPeak | null = null;
-    // Same hashes as the peaks in terrain.ts
-    if (hash3(i, j, seed) < S.peakChance) {
-      const height = 0.6 + 0.4 * hash3(i, j, seed + 3);
-      const width = hash3(i, j, seed + 4);
+    const tp = tilePeak(S, i, j);
+    if (tp) {
       const h = (k: number) => hash3(i, j, seed + 10 + k);
-      const tall = height > 0.92;
+      const tall = tp.height > 0.92;
       const shape: Shape =
-        width < 0.2 ? "narrow" : width > 0.8 ? "broad" : "plain";
+        tp.width < 0.2 ? "narrow" : tp.width > 0.8 ? "broad" : "plain";
       const tongue = tongueAt(i, j);
       const [name, gloss] =
         tongue === "sanskrit"
@@ -755,9 +231,9 @@ export function createNamer(S: TopoSettings): Namer {
         i,
         j,
         key,
-        x: i + 0.15 + 0.7 * hash3(i, j, seed + 1),
-        y: j + 0.15 + 0.7 * hash3(i, j, seed + 2),
-        height,
+        x: tp.cx,
+        y: tp.cy,
+        height: tp.height,
         name,
         gloss,
         tongue,
@@ -782,14 +258,14 @@ export function createNamer(S: TopoSettings): Namer {
     const roles = new Map<string, string>();
     // A group straddling a border takes the tongue most of its peaks speak
     // (the anchor's, on a tie)
-    const votes = new Map<string, number>();
+    const votes = new Map<TongueName, number>();
     for (const m of members)
       votes.set(m.tongue, (votes.get(m.tongue) ?? 0) + 1);
     let tongue = anchor.tongue;
     votes.forEach((v, t) => {
       if (v > votes.get(tongue)!) tongue = t;
     });
-    const base = { tongue, members, roles };
+    const base = { key: anchor.key, tongue, members, roles };
 
     if (tongue !== "sanskrit") {
       const [name, gloss] = OTHERS[tongue].group(n, u);

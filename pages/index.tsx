@@ -17,11 +17,17 @@ import { Fade } from "../components/Fade";
 import { ComponentType, useEffect } from "react";
 import MiniProjectEntry from "../components/MiniProjectEntry";
 import { GlassCard } from "../components/GlassCard";
-import { useAtom } from "jotai";
+import { useAtom, useAtomValue } from "jotai";
 import { currentPaletteAtom, type PaletteName } from "../lib/paletteState";
 import { LegendButton } from "../components/LegendButton";
 import { availableThemes } from "../lib/themes";
-import { relaxModeAtom } from "../lib/relaxMode";
+import { exploreModeAtom, mapAvailableAtom } from "../lib/exploreMode";
+import {
+  isMapClick,
+  isPageUi,
+  UI_AREAS,
+  type PointerAt,
+} from "../components/topo/mapClick";
 
 const randomSketches = ["circles"];
 
@@ -61,6 +67,27 @@ export const Panel = styled("div", {
         borderWidth: 2,
         borderStyle: "solid",
       },
+    },
+  },
+});
+
+// The map's cursor and touch handling live on <main>, which covers the
+// viewport, rather than on <html>: in WebKit, changing cursor or touch-action
+// on <html>, <body> or #__next stalls rendering for ~350 ms, on <main> not.
+const Main = styled("main", {
+  minHeight: "100vh",
+  variants: {
+    map: {
+      none: {},
+      // Clicking the map explores it. Controls keep their own cursors, and
+      // cards and the button row the usual ones (text, arrow).
+      clickable: {
+        cursor: "pointer",
+        [`& :is(${UI_AREAS})`]: { cursor: "auto" },
+      },
+      // The page holds still and the map takes the pointer: an open hand,
+      // and no browser panning on touch
+      exploring: { cursor: "grab", touchAction: "none" },
     },
   },
 });
@@ -369,7 +396,8 @@ const Favicons = () => (
 
 const Home: NextPage = () => {
   const [currentPalette, setCurrentPalette] = useAtom(currentPaletteAtom);
-  const [isVibingOut, setIsVibingOut] = useAtom(relaxModeAtom);
+  const [isExploring, setIsExploring] = useAtom(exploreModeAtom);
+  const mapAvailable = useAtomValue(mapAvailableAtom);
 
   // Derive palette names from availableThemes
   const palettes: PaletteName[] = availableThemes.map(
@@ -383,36 +411,69 @@ const Home: NextPage = () => {
     setCurrentPalette(palettes[nextIndex]);
   };
 
-  const vibeOut = () => {
-    setIsVibingOut(true);
+  const startExploring = () => {
+    setIsExploring(true);
   };
 
-  const stopVibing = () => {
-    setIsVibingOut(false);
+  const returnToPage = () => {
+    setIsExploring(false);
   };
 
   useEffect(() => {
-    if (isVibingOut) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-    }
-
+    if (!isExploring) return;
+    document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = "";
     };
-  }, [isVibingOut]);
+  }, [isExploring]);
+
+  // A click on the map (anywhere off the UI) explores it, like "explore".
+  // Not a drag, nor making or dismissing a text selection (see isMapClick).
+  useEffect(() => {
+    if (isExploring || !mapAvailable) return;
+    let down: PointerAt | null = null;
+    const at = (e: PointerEvent): PointerAt => ({
+      pointerId: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      selection: !!window.getSelection()?.toString(),
+    });
+    const onDown = (e: PointerEvent) => {
+      const plain =
+        e.isPrimary &&
+        e.button === 0 &&
+        !(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey);
+      down = plain && !isPageUi(e.target) ? at(e) : null;
+    };
+    const onUp = (e: PointerEvent) => {
+      if (down && !isPageUi(e.target) && isMapClick(down, at(e))) {
+        setIsExploring(true);
+      }
+      down = null;
+    };
+    const onCancel = () => {
+      down = null;
+    };
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+    };
+  }, [isExploring, mapAvailable, setIsExploring]);
 
   useEffect(() => {
     const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && isVibingOut) {
-        stopVibing();
+      if (e.key === "Escape" && isExploring) {
+        returnToPage();
       }
     };
 
     window.addEventListener("keydown", handleEscape);
     return () => window.removeEventListener("keydown", handleEscape);
-  }, [isVibingOut]);
+  }, [isExploring]);
 
   return (
     <>
@@ -451,14 +512,16 @@ const Home: NextPage = () => {
       <div>
         <BackgroundNoise />
 
-        {isVibingOut && (
-          <LegendButton onClick={stopVibing} fixed position="bottomLeft">
-            Unrelax (Esc)
+        {isExploring && (
+          <LegendButton onClick={returnToPage} fixed position="bottomLeft">
+            Return (Esc)
           </LegendButton>
         )}
 
-        <main>
-          <UIContainer visible={!isVibingOut}>
+        <Main
+          map={isExploring ? "exploring" : mapAvailable ? "clickable" : "none"}
+        >
+          <UIContainer visible={!isExploring}>
             <Fade duration="medium">
               <Padding
                 size="md"
@@ -506,18 +569,23 @@ const Home: NextPage = () => {
                     direction="row"
                     spacing="md"
                     css={{ flexWrap: "wrap" }}
+                    data-page-ui
                   >
                     <LegendButton onClick={cycleTheme}>
                       cycle theme
                     </LegendButton>
                     <LegendButton href="/colors">color playground</LegendButton>
-                    <LegendButton onClick={vibeOut}>relax</LegendButton>
+                    {mapAvailable && (
+                      <LegendButton onClick={startExploring}>
+                        explore
+                      </LegendButton>
+                    )}
                   </Stack>
                 </Page>
               </Padding>
             </Fade>
           </UIContainer>
-        </main>
+        </Main>
       </div>
     </>
   );

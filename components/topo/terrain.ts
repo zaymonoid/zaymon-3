@@ -9,6 +9,8 @@
 // peaks (hashed per tile). A FieldWindow holds the samples for the part of the
 // world on screen and slides over it, computing only the newly visible strip.
 
+import { exposedRects, mod, type Rect } from "./ring";
+
 export type TopoSettings = {
   seed: number;
   size: number; // feature size, in cells
@@ -27,8 +29,8 @@ export type TopoSettings = {
 /** How many summits to label in a view this many cells wide. */
 export const labelCount = (cols: number) => Math.max(3, Math.round(cols / 50));
 
-export const defaultTopoSettings = (): TopoSettings => ({
-  seed: Math.floor(Math.random() * 99999),
+export const defaultTopoSettings = (seed: number): TopoSettings => ({
+  seed,
   size: 60,
   oct: 4,
   rough: 50,
@@ -91,6 +93,35 @@ function valueNoise(seed: number) {
   };
 }
 
+/** The peak of a tile, as hashed from the tile and seed. */
+export type TilePeak = {
+  /** Centre, in tiles of peak space (x, y * 2 in cells, divided by peakTile) */
+  cx: number;
+  cy: number;
+  /** Relative height, 0.6..1 (scaled by peakH) */
+  height: number;
+  /** Relative width, 0..1 (narrow to broad; scaled to peakW * 0.7..1.3) */
+  width: number;
+};
+
+/**
+ * The peak in tile (i, j), or null if the tile has none. The one source of
+ * a peak's placement and size: the terrain and the names both read it.
+ */
+export function tilePeak(
+  S: TopoSettings,
+  i: number,
+  j: number,
+): TilePeak | null {
+  if (hash3(i, j, S.seed) >= S.peakChance) return null;
+  return {
+    cx: i + 0.15 + 0.7 * hash3(i, j, S.seed + 1),
+    cy: j + 0.15 + 0.7 * hash3(i, j, S.seed + 2),
+    height: 0.6 + 0.4 * hash3(i, j, S.seed + 3),
+    width: hash3(i, j, S.seed + 4),
+  };
+}
+
 export type TopoWorld = {
   settings: TopoSettings;
   /** Writes [smooth, ridged] for a sample point, in braille-dot units (2 per cell across, 4 down). */
@@ -111,21 +142,20 @@ export function createWorld(S: TopoSettings): TopoWorld {
   const wk = (S.warp / 100) * S.size * 0.9;
   const T = S.peakTile;
 
-  // Peaks: at most one per tile, placed and sized by a hash of the tile.
-  // Coordinates are (x, y * 2) in cells, which corrects for the cell aspect.
+  // Peaks: at most one per tile (see tilePeak). Coordinates are (x, y * 2) in
+  // cells, which corrects for the cell aspect.
   const peakAt = (px: number, py: number) => {
     const tx = Math.floor(px / T);
     const ty = Math.floor(py / T);
     let h = 0;
     for (let j = ty - 1; j <= ty + 1; j++) {
       for (let i = tx - 1; i <= tx + 1; i++) {
-        if (hash3(i, j, S.seed) >= S.peakChance) continue;
-        const cx = (i + 0.15 + 0.7 * hash3(i, j, S.seed + 1)) * T;
-        const cy = (j + 0.15 + 0.7 * hash3(i, j, S.seed + 2)) * T;
-        const ph = (S.peakH / 100) * (0.6 + 0.4 * hash3(i, j, S.seed + 3));
-        const pw = S.peakW * (0.7 + 0.6 * hash3(i, j, S.seed + 4));
-        const dx = px - cx;
-        const dy = py - cy;
+        const p = tilePeak(S, i, j);
+        if (!p) continue;
+        const ph = (S.peakH / 100) * p.height;
+        const pw = S.peakW * (0.7 + 0.6 * p.width);
+        const dx = px - p.cx * T;
+        const dy = py - p.cy * T;
         h += ph * Math.exp(-(dx * dx + dy * dy) / (2 * pw * pw));
       }
     }
@@ -141,10 +171,11 @@ export function createWorld(S: TopoSettings): TopoWorld {
     let bestD = Infinity;
     for (let j = ty - 1; j <= ty + 1; j++) {
       for (let i = tx - 1; i <= tx + 1; i++) {
-        if (hash3(i, j, S.seed) >= S.peakChance) continue;
-        const dx = px - (i + 0.15 + 0.7 * hash3(i, j, S.seed + 1)) * T;
-        const dy = py - (j + 0.15 + 0.7 * hash3(i, j, S.seed + 2)) * T;
-        const pw = S.peakW * (0.7 + 0.6 * hash3(i, j, S.seed + 4));
+        const p = tilePeak(S, i, j);
+        if (!p) continue;
+        const dx = px - p.cx * T;
+        const dy = py - p.cy * T;
+        const pw = S.peakW * (0.7 + 0.6 * p.width);
         // Within ~1.5 sigma: the summit is this peak's, not just noise nearby
         const d = (dx * dx + dy * dy) / (pw * pw);
         if (d < 2.25 && d < bestD) {
@@ -227,9 +258,7 @@ export function normAt(world: TopoWorld, ridge: number) {
 }
 
 /** A rectangle of ring-buffer samples to upload: x, y, width, height. */
-export type SampleRect = [number, number, number, number];
-
-const mod = (v: number, n: number) => ((v % n) + n) % n;
+export type SampleRect = Rect;
 
 /**
  * The samples for a cols x rows window of the world whose top-left cell is
@@ -302,25 +331,18 @@ export class FieldWindow {
   moveTo(ox: number, oy: number) {
     if (ox === this.ox && oy === this.oy) return false;
     const { width: W, height: H } = this;
-    const bx0 = this.ox * 2;
-    const by0 = this.oy * 4;
-    const bx = ox * 2;
-    const by = oy * 4;
+    const rects = exposedRects(
+      { x: this.ox * 2, y: this.oy * 4 },
+      { x: ox * 2, y: oy * 4 },
+      W,
+      H,
+    );
     this.ox = ox;
     this.oy = oy;
-    if (Math.abs(bx - bx0) >= W || Math.abs(by - by0) >= H) {
+    // A jump of a whole window resamples all of it; earlier changes are moot
+    if (rects.length === 1 && rects[0][2] === W && rects[0][3] === H)
       this.dirty = [];
-      this.fillWorld(bx, by, W, H);
-      return true;
-    }
-    // New rows (full width of the new window)
-    if (by > by0) this.fillWorld(bx, by0 + H, W, by - by0);
-    if (by < by0) this.fillWorld(bx, by, W, by0 - by);
-    // New columns, for the rows not just filled
-    const ry0 = Math.max(by, by0);
-    const ry1 = Math.min(by + H, by0 + H);
-    if (bx > bx0) this.fillWorld(bx0 + W, ry0, bx - bx0, ry1 - ry0);
-    if (bx < bx0) this.fillWorld(bx, ry0, bx0 - bx, ry1 - ry0);
+    for (const [x, y, w, h] of rects) this.fillWorld(x, y, w, h);
     return true;
   }
 
